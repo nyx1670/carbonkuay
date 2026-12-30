@@ -1,0 +1,27 @@
+# Carbon Litmus theme.
+#
+# THIS FILE IS LOAD-BEARING. Without it Streamlit renders in its LIGHT
+# theme, and ui_common.py's CSS then has to override the background of
+# every element one at a time -- which is why the sidebar showed as a white
+# strip and body text read as dark-on-dark. Set the theme here and the CSS
+# only has to handle the brand details.
+#
+# Note the leading dot: Finder and some upload tools hide this folder.
+# From a terminal:  ls -la .streamlit
+
+[theme]
+base = "dark"
+primaryColor = "#0F7C54"
+backgroundColor = "#0E1117"
+secondaryBackgroundColor = "#161B26"
+textColor = "#F3F4F6"
+font = "sans-serif"
+
+[server]
+# Picks up file edits without needing the "Source file changed / Rerun"
+# prompt, which the fixed navbar CSS hides.
+runOnSave = true
+headless = true
+
+[browser]
+gatherUsageStats = false

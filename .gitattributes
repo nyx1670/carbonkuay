@@ -1,2 +1,4 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# Never convert line endings in these: it corrupts them.
+*.pdf binary

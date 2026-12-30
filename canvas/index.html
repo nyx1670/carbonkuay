@@ -1,0 +1,667 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;600;700&display=swap');
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; height: 100%; background: #101418; color: #E8EEF4;
+  font: 13px 'Noto Sans', sans-serif; overflow: hidden; }
+#bar { height: 44px; display: flex; gap: 8px; align-items: center; padding: 0 10px;
+  background: #171C23; border-bottom: 1px solid #2C3540; }
+button, select, input { font: inherit; color: inherit; }
+button { background: #232B35; border: 1px solid #3A4553; padding: 5px 12px; cursor: pointer; }
+button:hover { border-color: #6EDCA8; }
+button.main { background: #0F7C54; border-color: #0F7C54; font-weight: 700; }
+button:disabled { opacity: .45; cursor: default; }
+#status { margin-left: auto; font-weight: 700; }
+#view { position: relative; height: calc(100% - 44px); overflow: hidden; overflow: clip; cursor: grab; outline: none;
+  background-color: #12161C;
+  background-image: radial-gradient(rgba(255,255,255,.09) 1px, transparent 1.4px),
+    radial-gradient(rgba(110, 220, 168,.05) 1px, transparent 1.6px),
+    repeating-linear-gradient(45deg, rgba(255,255,255,.012) 0 2px, transparent 2px 6px);
+  background-size: 22px 22px, 57px 57px, auto; }
+#world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.section { position: absolute; border: 1px solid rgba(255,255,255,.09); border-top: 3px solid var(--c);
+  background: rgba(255,255,255,.018); }
+.section b { display: block; padding: 8px 12px; font-size: 14px; color: var(--c); letter-spacing: .02em; }
+svg { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+path { fill: none; stroke-width: 2.5; pointer-events: stroke; cursor: pointer; }
+path:hover { stroke-width: 5; }
+.node { position: absolute; width: 230px; background: #1D242D; border: 1px solid #39434F;
+  box-shadow: 0 6px 18px rgba(0,0,0,.45); cursor: default; }
+.node.sel { border-color: #6EDCA8; }
+.node.bad { border-color: #FF6B6B; }
+.node.ignored { opacity: .6; }
+.head { display: flex; align-items: center; gap: 6px; padding: 5px 8px; font-weight: 700; cursor: move;
+  background: var(--c); color: #0B0F14; }
+.head span { flex: 1; }
+.head button { padding: 0 6px; border: 0; background: transparent; color: #0B0F14; font-weight: 700; }
+.body { padding: 8px 10px 10px; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 5px; }
+.row label { color: #AEBBCA; }
+.row input, .row select { width: 112px; background: #0F1318; border: 1px solid #39434F; padding: 3px 6px; }
+.row input[type=checkbox] { width: auto; }
+.row input.demo { border-color: #F2B84B; color: #F2B84B; }
+.info { margin-top: 6px; color: #C9D5E3; line-height: 1.55; white-space: pre-line; }
+.info.stale { opacity: .45; }
+.issue { margin-top: 6px; color: #FF9A9A; line-height: 1.4; }
+.issue.soft { color: #F2B84B; }
+.note { margin-top: 6px; color: #8796A8; line-height: 1.4; }
+.sock { position: absolute; width: 13px; height: 13px; border-radius: 50%; border: 2px solid #0B0F14;
+  top: 34px; cursor: crosshair; }
+.sock.in { left: -7px; } .sock.out { right: -7px; }
+#menu, #ask { position: absolute; display: none; background: #1D242D; border: 1px solid #6EDCA8; z-index: 5; }
+#menu { min-width: 190px; padding: 4px 0; max-height: 80%; overflow: auto; }
+#menu div { padding: 5px 14px; cursor: pointer; } #menu div:hover { background: #2B3643; }
+#menu i { display: block; padding: 5px 14px 2px; color: #8796A8; font-style: normal; font-weight: 700; }
+#ask { left: 50%; top: 40%; transform: translate(-50%, -50%); padding: 18px; width: 340px; }
+#ask div { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+#hint { position: absolute; left: 10px; bottom: 8px; color: #7F8EA0; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <button id="add">+ Add block</button>
+  <button id="auto">Build the rest for me</button>
+  <button id="layout">Use last month's layout</button>
+  <button id="undo" title="Undo (Ctrl+Z)" disabled>↶ Undo</button>
+  <button id="redo" title="Redo (Ctrl+Y)" disabled>↷ Redo</button>
+  <button id="tidy" title="Line the blocks up in their columns">Tidy up</button>
+  <button id="zout">−</button><button id="zin">+</button><button id="fit">Fit</button>
+  <span id="status"></span>
+  <button id="save" class="main" disabled>Save month</button>
+</div>
+<div id="view" tabindex="0">
+  <div id="world"></div>
+  <div id="menu"></div>
+  <div id="ask"><span></span><div><button id="no">Cancel</button><button id="yes" class="main">Replace</button></div></div>
+  <div id="hint">Drag a dot to another dot to connect. Click a wire to remove it. Shift+A adds a block. Ctrl+wheel zooms.</div>
+</div>
+<script>
+"use strict";
+// Every user string goes in through textContent or .value, never innerHTML.
+const TYPES = {
+  product:    {title: "Product (recipe)",   color: "#7FD1AD", section: 0, in: "material"},
+  material:   {title: "Material",           color: "#E2A76F", section: 0, out: "product"},
+  production: {title: "Production",         color: "#5FD9A0", section: 0, in: "product", out: "footprint"},
+  energy:     {title: "Electricity",        color: "#F2D15C", section: 0, out: "footprint"},
+  fuel:       {title: "Fuel",               color: "#E98B7B", section: 0, out: "footprint"},
+  file:       {title: "File (Excel / CSV)", color: "#B9C4D2", section: 0},
+  bill:       {title: "Bill photo (Demo)",  color: "#B9C4D2", section: 0},
+  meter:      {title: "Meter / ERP (Demo)", color: "#B9C4D2", section: 0},
+  factors:    {title: "Emission factors",   color: "#B59BE6", section: 1, out: "footprint"},
+  footprint:  {title: "Footprint",          color: "#6EDCA8", section: 2, in: "data", out: "results"},
+  results:    {title: "Results",            color: "#6BA8E6", section: 3, in: "footprint", out: "buyer"},
+  buyer:      {title: "Buyer",              color: "#E68FC0", section: 4, in: "results"},
+};
+const OUT = {material:"product", product:"production", production:"footprint", energy:"footprint",
+  fuel:"footprint", factors:"footprint", footprint:"results", results:"buyer"};
+const SECTIONS = [["1 · Data", -500, 850, "#5FD9A0"], ["2 · Factors", 360, 340, "#B59BE6"],
+  ["3 · Calculate", 710, 350, "#6EDCA8"], ["4 · Results", 1070, 350, "#6BA8E6"],
+  ["5 · Share", 1430, 340, "#E68FC0"]];
+const HOME = {product:[-220,60], material:[-470,60], production:[30,60], energy:[30,330], fuel:[30,560],
+  file:[-470,520], bill:[-470,640], meter:[-220,640], factors:[400,60], footprint:[760,60],
+  results:[1120,60], buyer:[1480,60]};
+
+const $ = id => document.getElementById(id);
+const view = $("view"), world = $("world"), menu = $("menu");
+let graph = {nodes: [], edges: []}, version = null, registry = null, result = {rev: 0, nodes: {}};
+let rev = 0, selected = null, pan = {x: 540, y: 10}, zoom = 0.8, fitted = false;
+const els = {};                      // node id -> element
+
+// Blocks snap to a grid, and to their columns when dropped near one.
+const GRID = 10, GAP = 20, NEAR = 90, DOTS = 20;
+const LANES = [-470, -220, 30, 400, 760, 1120, 1480];
+const snap = v => Math.round(v / GRID) * GRID;
+const snapUp = v => Math.ceil(v / GRID) * GRID;
+const snapX = x => {
+  const lane = LANES.reduce((a, b) => Math.abs(b - x) < Math.abs(a - x) ? b : a);
+  return Math.abs(lane - x) <= NEAR ? lane : snap(x);
+};
+const height = n => els[n.id]?.offsetHeight || 150;
+let dragging = false;
+
+// Undo history. It holds blocks and wires only, for one month at a time.
+let committed = null, undoStack = [], redoStack = [], historyKey = null, imported = false;
+const snapshot = () => JSON.stringify({nodes: graph.nodes, edges: graph.edges});
+function historyButtons() {
+  $("undo").disabled = !undoStack.length;
+  $("redo").disabled = !redoStack.length;
+}
+function record() {
+  const now = snapshot();
+  if (committed && now !== committed) {
+    undoStack.push(committed);
+    if (undoStack.length > 50) undoStack.shift();
+    redoStack = [];
+  }
+  committed = now;
+  historyButtons();
+}
+function travel(from, to) {
+  if (!from.length) return;
+  to.push(snapshot());
+  Object.assign(graph, JSON.parse(from.pop()));
+  selected = null;
+  render();
+  committed = snapshot();
+  historyButtons();
+  emit("change");
+}
+const undo = () => travel(undoStack, redoStack);
+const redo = () => travel(redoStack, undoStack);
+
+function send(type, data) {
+  window.parent.postMessage(Object.assign({isStreamlitMessage: true, type}, data), "*");
+}
+function emit(kind, extra) {
+  rev += 1;
+  if (kind === "upload" || kind === "demo" || kind === "layout") imported = true;
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  markStale();
+  send("streamlit:setComponentValue",
+       {dataType: "json", value: Object.assign({id, rev, kind, graph, version}, extra || {})});
+}
+const changed = () => { record(); emit("change"); };
+const node = id => graph.nodes.find(n => n.id === id);
+const feeding = (id, type) => graph.edges.filter(e => e.to === id).map(e => node(e.from))
+  .filter(n => n && n.type === type);
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function row(body, label, control) {
+  const r = el("div", "row");
+  r.append(el("label", "", label), control);
+  body.append(r);
+  return control;
+}
+function setField(n, key, value) {
+  n.data[key] = value;
+  if (n.data.demo) n.data.demo = n.data.demo.filter(k => k !== key);
+  changed();
+}
+function numberField(body, n, label, key, locked) {
+  const input = el("input");
+  input.type = "number"; input.min = "0"; input.step = "any";
+  input.value = n.data[key] ?? ""; input.disabled = !!locked;
+  input.dataset.key = key;
+  if ((n.data.demo || []).includes(key)) { input.className = "demo"; input.title = "Demo value"; }
+  input.addEventListener("change", () => {
+    const v = input.value === "" ? null : Number(input.value);
+    input.classList.remove("demo");
+    setField(n, key, v);
+  });
+  return row(body, label, input);
+}
+function choice(body, label, options, value, onPick) {
+  const s = el("select");
+  s.append(new Option("Choose…", ""));
+  for (const o of options) s.append(new Option(o, o));
+  if (value && !options.includes(value)) s.append(new Option(value, value));
+  s.value = value || "";
+  s.addEventListener("change", () => onPick(s.value));
+  return row(body, label, s);
+}
+
+function fill(n, body) {
+  const d = n.data;
+  if (n.type === "material") {
+    choice(body, "Material", registry.materials, d.material, v => { setField(n, "material", v); render(); });
+    numberField(body, n, "Bought (kg)", "bought");
+    numberField(body, n, "Left over (kg)", "left");
+  } else if (n.type === "product") {
+    const reg = registry.products[d.product];
+    choice(body, "Product", registry.product_types, d.product, v => {
+      const r = registry.products[v];
+      n.data.kg = r ? Object.assign({}, r.kg) : {};
+      n.data.kwh = r ? r.kwh : null;
+      setField(n, "product", v); render();
+    });
+    if (reg) {
+      body.append(el("div", "note", "Registered recipe per unit:\n" +
+        Object.entries(reg.kg).map(([m, k]) => `${m}: ${k} kg`).join(", ") + `, ${reg.kwh} kWh`));
+    } else if (d.product) {
+      for (const m of feeding(n.id, "material").map(x => x.data.material).filter(Boolean)) {
+        const input = el("input");
+        input.type = "number"; input.min = "0"; input.step = "any";
+        input.value = (d.kg || {})[m] ?? "";
+        input.addEventListener("change", () => {
+          d.kg = d.kg || {};
+          d.kg[m] = input.value === "" ? null : Number(input.value);
+          changed();
+        });
+        row(body, `${m} kg/unit`, input);
+      }
+      numberField(body, n, "kWh per unit", "kwh");
+      body.append(el("div", "note", "New product: wire its materials into the left dot."));
+    }
+  } else if (n.type === "production") {
+    const p = feeding(n.id, "product")[0];
+    const name = p && p.data.product;
+    numberField(body, n, name ? `${name} made` : "Good units made", "made");
+  } else if (n.type === "energy") {
+    choice(body, "Country", registry.countries, d.country, v => setField(n, "country", v));
+    numberField(body, n, "Bill total (kWh)", "total_kwh");
+    numberField(body, n, "Prod. meter (kWh)", "meter_kwh");
+    const box = el("input"); box.type = "checkbox"; box.checked = !!d.no_meter;
+    box.addEventListener("change", () => {
+      d.no_meter = box.checked;
+      if (box.checked) d.meter_kwh = null;
+      d.demo = (d.demo || []).filter(k => k !== "meter_kwh");
+      changed(); render();
+    });
+    row(body, "No production meter", box);
+  } else if (n.type === "fuel") {
+    choice(body, "Fuel", registry.fuels, d.fuel, v => {
+      if (v === "None") d.quantity = null;
+      setField(n, "fuel", v); render();
+    });
+    if (d.fuel && d.fuel !== "None") numberField(body, n, `Used (${registry.fuel_units[d.fuel]})`, "quantity");
+  } else if (n.type === "buyer") {
+    const name = el("input"); name.value = d.buyer || "";
+    name.addEventListener("change", () => setField(n, "buyer", name.value.trim()));
+    row(body, "Buyer name", name);
+    const products = [...new Set(graph.nodes.filter(x => x.type === "product" && x.data.product)
+      .map(x => x.data.product).concat(Object.keys(d.pieces || {})))];
+    for (const p of products) {
+      const input = el("input");
+      input.type = "number"; input.min = "0"; input.step = "any";
+      input.value = (d.pieces || {})[p] ?? "";
+      input.addEventListener("change", () => {
+        d.pieces = d.pieces || {};
+        if (input.value === "") delete d.pieces[p]; else d.pieces[p] = Number(input.value);
+        changed();
+      });
+      row(body, `${p} bought`, input);
+    }
+  } else if (n.type === "file") {
+    body.append(el("div", "note", "Upload the monthly template. The blocks are built from it."));
+    const file = el("input"); file.type = "file"; file.accept = ".xlsx,.csv"; file.style.width = "100%";
+    file.addEventListener("change", () => {
+      const f = file.files[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = () => replace("The file will replace the blocks on this canvas.",
+        () => emit("upload", {file: {name: f.name, b64: String(reader.result).split(",")[1]}}));
+      reader.readAsDataURL(f);
+      file.value = "";
+    });
+    body.append(file);
+  } else if (n.type === "bill" || n.type === "meter") {
+    body.append(el("div", "note", n.type === "bill"
+      ? "Demo: your photo stays in this browser and is not read. Sample numbers are filled in."
+      : "Demo: nothing is connected. Sample numbers are filled in."));
+    const go = el("button", "", n.type === "bill" ? "Choose a photo" : "Connect (Demo)");
+    go.style.marginTop = "6px";
+    const run = () => replace("Demo numbers will replace your amounts.",
+      () => emit("demo", {source: n.type === "bill" ? "photo" : "meter"}));
+    if (n.type === "bill") {
+      const file = el("input"); file.type = "file"; file.accept = "image/*"; file.hidden = true;
+      file.addEventListener("change", () => { if (file.files[0]) run(); file.value = ""; });
+      go.addEventListener("click", () => file.click());
+      body.append(file);
+    } else go.addEventListener("click", run);
+    body.append(go);
+  }
+  body.append(el("div", "info"));
+  body.append(el("div", "issues"));
+}
+
+function render() {
+  const focused = document.activeElement;
+  const keep = focused && focused.closest(".node")
+    ? [focused.closest(".node").dataset.id, focused.dataset.key] : null;
+  world.textContent = "";
+  Object.keys(els).forEach(k => delete els[k]);
+  const sections = SECTIONS.map(([name, x, w, c]) => {
+    const s = el("div", "section");
+    s.style.cssText = `left:${x}px;top:0;width:${w}px`;
+    s.style.setProperty("--c", c);
+    s.append(el("b", "", name));
+    world.append(s);
+    return s;
+  });
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.id = "wires"; world.append(svg);
+  for (const n of graph.nodes) {
+    const spec = TYPES[n.type];
+    if (!spec) continue;
+    n.data = n.data || {};
+    const box = el("div", "node" + (n.id === selected ? " sel" : ""));
+    box.dataset.id = n.id; box.dataset.type = n.type;
+    box.style.left = n.x + "px"; box.style.top = n.y + "px";
+    const head = el("div", "head"); head.style.setProperty("--c", spec.color);
+    const close = el("button", "", "×"); close.title = "Remove block";
+    close.addEventListener("click", () => remove(n.id));
+    head.append(el("span", "", spec.title), close);
+    const body = el("div", "body");
+    fill(n, body);
+    box.append(head, body);
+    for (const side of ["in", "out"]) {
+      if (!spec[side]) continue;
+      const sock = el("div", "sock " + side);
+      sock.style.background = side === "out" ? spec.color : "#C9D5E3";
+      sock.dataset.id = n.id; sock.dataset.side = side;
+      box.append(sock);
+    }
+    box.addEventListener("pointerdown", () => select(n.id));
+    head.addEventListener("pointerdown", e => { if (e.target !== close) drag(e, n, box); });
+    world.append(box);
+    els[n.id] = box;
+  }
+  paint();
+  if (keep && keep[1] && els[keep[0]]) els[keep[0]].querySelector(`[data-key="${keep[1]}"]`)?.focus();
+}
+
+// Results and problems change on every reply; inputs are left alone.
+function paint() {
+  for (const [id, box] of Object.entries(els)) {
+    const state = result.nodes?.[id] || {};
+    const info = box.querySelector(".info"), issues = box.querySelector(".issues");
+    info.textContent = (state.info || []).join("\n");
+    info.classList.toggle("stale", result.rev < rev);
+    issues.textContent = "";
+    for (const [message, blocking] of state.issues || [])
+      issues.append(el("div", "issue" + (blocking ? "" : " soft"), message));
+    box.classList.toggle("bad", (state.issues || []).some(i => i[1]));
+    box.classList.toggle("ignored", (state.issues || []).some(i => !i[1]));
+  }
+  const status = $("status");
+  status.textContent = result.rev < rev ? "Checking…" : (result.status || "");
+  status.style.color = result.ok ? "#9CE29C" : "#FF9A9A";
+  $("save").disabled = !(result.ok && result.can_save && result.rev >= rev);
+  settle();
+  wires();
+}
+
+// No two blocks ever cover each other: the lower one moves down. Blocks grow
+// as fields and results appear, so this runs after every paint.
+function settle() {
+  if (dragging) return;
+  const placed = [];
+  for (const n of [...graph.nodes].filter(n => els[n.id]).sort((a, b) => a.y - b.y || a.x - b.x)) {
+    let moved = true;
+    while (moved) {
+      moved = false;
+      for (const o of placed)
+        if (Math.abs(o.x - n.x) < 230 && n.y < o.y + height(o) + GAP && o.y < n.y + height(n) + GAP) {
+          n.y = snapUp(o.y + height(o) + GAP);
+          moved = true;
+        }
+    }
+    els[n.id].style.top = n.y + "px";
+    placed.push(n);
+  }
+  const bottom = Math.max(760, ...placed.map(n => n.y + height(n) + 60));
+  world.querySelectorAll(".section").forEach(s => s.style.height = bottom + "px");
+}
+
+// Every block back into its own column, in the order it is wired.
+function tidy() {
+  const order = ["product", "material", "production", "energy", "fuel", "file", "bill",
+    "meter", "factors", "footprint", "results", "buyer"];
+  const products = graph.nodes.filter(n => n.type === "product").sort((a, b) => a.y - b.y);
+  const rank = n => {
+    const i = products.findIndex(p => graph.edges.some(e =>
+      (e.from === n.id && e.to === p.id) || (e.from === p.id && e.to === n.id)));
+    return i < 0 ? products.length : i;
+  };
+  const next = {};
+  for (const type of order) {
+    const group = graph.nodes.filter(n => n.type === type && els[n.id])
+      .sort((a, b) => rank(a) - rank(b) || a.y - b.y);
+    for (const n of group) {
+      n.x = HOME[type][0];
+      n.y = next[n.x] || 60;
+      next[n.x] = snapUp(n.y + height(n) + GAP);
+    }
+  }
+}
+function markStale() { setTimeout(paint, 0); }
+
+function point(id, side) {
+  const n = node(id), box = els[id];
+  return {x: n.x + (side === "out" ? box.offsetWidth : 0), y: n.y + 40};
+}
+function curve(a, b) {
+  const k = Math.max(50, Math.abs(b.x - a.x) / 2);
+  return `M${a.x},${a.y} C${a.x + k},${a.y} ${b.x - k},${b.y} ${b.x},${b.y}`;
+}
+function wires(extra) {
+  const svg = $("wires");
+  if (!svg) return;
+  svg.textContent = "";
+  const draw = (d, color, onClick) => {
+    const p = document.createElementNS(svg.namespaceURI, "path");
+    p.setAttribute("d", d); p.setAttribute("stroke", color);
+    if (onClick) p.addEventListener("click", onClick);
+    svg.append(p);
+  };
+  for (const e of graph.edges) {
+    if (!els[e.from] || !els[e.to]) continue;
+    draw(curve(point(e.from, "out"), point(e.to, "in")), TYPES[node(e.from).type].color, () => {
+      graph.edges = graph.edges.filter(x => x !== e); render(); changed();
+    });
+  }
+  if (extra) draw(extra, "#FFFFFF");
+}
+
+const toWorld = e => {
+  const r = view.getBoundingClientRect();
+  return {x: (e.clientX - r.left - pan.x) / zoom, y: (e.clientY - r.top - pan.y) / zoom};
+};
+const place = () => {
+  world.style.transform = `translate(${pan.x}px,${pan.y}px) scale(${zoom})`;
+  // The dot grid moves with the blocks, so what they snap to can be seen.
+  view.style.backgroundSize = `${DOTS * zoom}px ${DOTS * zoom}px, 57px 57px, auto`;
+  view.style.backgroundPosition = `${pan.x - DOTS * zoom / 2}px ${pan.y - DOTS * zoom / 2}px, 0 0, 0 0`;
+};
+function follow(move, up) {
+  const stop = e => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", stop);
+    up && up(e);
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", stop);
+}
+function select(id) {
+  selected = id;
+  for (const [k, box] of Object.entries(els)) box.classList.toggle("sel", k === id);
+}
+function drag(event, n, box) {
+  event.preventDefault();
+  const start = toWorld(event), from = {x: n.x, y: n.y};
+  let moved = false;
+  dragging = true;
+  follow(e => {
+    const p = toWorld(e);
+    n.x = snap(from.x + p.x - start.x); n.y = Math.max(40, snap(from.y + p.y - start.y));
+    box.style.left = n.x + "px"; box.style.top = n.y + "px";
+    moved = true; wires();
+  }, () => {
+    dragging = false;
+    if (!moved) return;
+    n.x = snapX(n.x);
+    render(); changed();
+  });
+}
+function connect(from, to) {
+  const a = node(from), b = node(to);
+  if (!a || !b || OUT[a.type] !== b.type) {
+    $("status").textContent = a && b ? `${TYPES[a.type].title} cannot connect to ${TYPES[b.type].title}.` : "";
+    return;
+  }
+  if (graph.edges.some(e => e.from === from && e.to === to)) return;
+  if (b.type === "production" || b.type === "results")       // one input only
+    graph.edges = graph.edges.filter(e => e.to !== to);
+  graph.edges.push({from, to});
+  render(); changed();
+}
+
+view.addEventListener("pointerdown", e => {
+  if (!menu.contains(e.target)) menu.style.display = "none";
+  const sock = e.target.closest(".sock");
+  if (sock) {
+    e.preventDefault();
+    const id = sock.dataset.id, side = sock.dataset.side, a = point(id, side);
+    follow(m => { const p = toWorld(m); wires(side === "out" ? curve(a, p) : curve(p, a)); }, up => {
+      const other = document.elementFromPoint(up.clientX, up.clientY);
+      const target = other?.closest(".node")?.dataset.id;
+      if (target && target !== id) side === "out" ? connect(id, target) : connect(target, id);
+      else wires();
+    });
+    return;
+  }
+  if (e.target.closest(".node, #menu, #ask, path")) return;
+  view.focus(); select(null);
+  const start = {x: e.clientX - pan.x, y: e.clientY - pan.y};
+  follow(m => { pan = {x: m.clientX - start.x, y: m.clientY - start.y}; place(); });
+});
+view.addEventListener("wheel", e => {
+  if (!e.ctrlKey) return;               // a plain wheel still scrolls the page
+  e.preventDefault();
+  scale(zoom * (e.deltaY < 0 ? 1.1 : 0.9), e.clientX, e.clientY);
+}, {passive: false});
+function scale(next, cx, cy) {
+  const r = view.getBoundingClientRect();
+  const x = (cx ?? r.left + r.width / 2) - r.left, y = (cy ?? r.top + r.height / 2) - r.top;
+  next = Math.min(1.6, Math.max(0.3, next));
+  pan = {x: x - (x - pan.x) * next / zoom, y: y - (y - pan.y) * next / zoom};
+  zoom = next; place();
+}
+function fit(least) {
+  const boxes = graph.nodes.filter(n => els[n.id]);
+  const xs = boxes.length ? boxes.map(n => n.x) : [-500], xe = boxes.length
+    ? boxes.map(n => n.x + 230) : [1770];
+  const x0 = Math.min(...xs) - 30, x1 = Math.max(...xe) + 30;
+  const y1 = Math.max(600, ...boxes.map(n => n.y + els[n.id].offsetHeight + 30));
+  // Opening a month keeps the text readable; the Fit button shows everything.
+  zoom = Math.min(1, Math.max(least, Math.min(view.clientWidth / (x1 - x0), view.clientHeight / y1)));
+  pan = {x: -x0 * zoom + 10, y: 10}; place();
+}
+
+let nextNumber = 0;
+function newNode(type, at) {
+  let [x, y] = at || HOME[type];
+  while (graph.nodes.some(n => Math.abs(n.x - x) < 40 && Math.abs(n.y - y) < 40)) y += 150;
+  const data = type === "energy" ? {country: registry.home} : {};
+  const n = {id: "u" + Date.now().toString(36) + (nextNumber++), type, x, y, data};
+  graph.nodes.push(n);
+  return n;
+}
+function openMenu(x, y) {
+  menu.textContent = "";
+  const groups = [["Data", ["product", "material", "production", "energy", "fuel"]],
+    ["Import", ["file", "bill", "meter"]], ["Factors and calculation", ["factors", "footprint"]],
+    ["Results and share", ["results", "buyer"]]];
+  for (const [label, types] of groups) {
+    menu.append(el("i", "", label));
+    for (const t of types) {
+      const item = el("div", "", TYPES[t].title);
+      item.addEventListener("click", () => {
+        menu.style.display = "none";
+        const n = newNode(t); selected = n.id; render(); changed();
+      });
+      menu.append(item);
+    }
+  }
+  menu.style.cssText = `display:block;left:${x}px;top:${y}px`;
+}
+function remove(id) {
+  graph.nodes = graph.nodes.filter(n => n.id !== id);
+  graph.edges = graph.edges.filter(e => e.from !== id && e.to !== id);
+  selected = null; render(); changed();
+}
+function buildRest() {
+  const one = type => graph.nodes.find(n => n.type === type) || newNode(type);
+  const foot = one("footprint");
+  const link = (a, b) => { if (!graph.edges.some(e => e.from === a.id && e.to === b.id))
+    graph.edges.push({from: a.id, to: b.id}); };
+  const factors = one("factors"), results = one("results");
+  link(factors, foot); link(foot, results);
+  const free = n => !graph.edges.some(e => e.from === n.id);
+  for (const p of graph.nodes.filter(n => n.type === "product" && free(n))) {
+    const made = newNode("production", [30, p.y]);
+    link(p, made);
+  }
+  for (const m of graph.nodes.filter(n => n.type === "material" && free(n))) {
+    const uses = graph.nodes.filter(n => n.type === "product" &&
+      (registry.products[n.data.product]?.kg?.[m.data.material] !== undefined));
+    const all = graph.nodes.filter(n => n.type === "product");
+    (uses.length ? uses : all.length === 1 ? all : []).forEach(p => link(m, p));
+  }
+  if (!graph.nodes.some(n => n.type === "energy")) newNode("energy");
+  if (!graph.nodes.some(n => n.type === "fuel")) newNode("fuel");
+  for (const n of graph.nodes) if (["production", "energy", "fuel"].includes(n.type)) link(n, foot);
+  for (const b of graph.nodes.filter(n => n.type === "buyer")) link(results, b);
+  render(); changed();
+}
+function replace(text, run) {
+  const empty = !graph.nodes.some(n => !["file", "bill", "meter"].includes(n.type));
+  if (empty) return run();
+  $("ask").querySelector("span").textContent = text;
+  $("ask").style.display = "block";
+  $("yes").onclick = () => { $("ask").style.display = "none"; run(); };
+  $("no").onclick = () => { $("ask").style.display = "none"; };
+}
+
+$("add").addEventListener("click", () => openMenu(10, 4));
+$("auto").addEventListener("click", buildRest);
+$("layout").addEventListener("click", () =>
+  replace("Last month's blocks (without amounts) will replace this canvas.", () => emit("layout")));
+$("zin").addEventListener("click", () => scale(zoom * 1.15));
+$("zout").addEventListener("click", () => scale(zoom / 1.15));
+$("fit").addEventListener("click", () => fit(0.3));
+$("undo").addEventListener("click", undo);
+$("redo").addEventListener("click", redo);
+$("tidy").addEventListener("click", () => { tidy(); render(); fit(0.6); changed(); });
+$("save").addEventListener("click", () => { $("save").disabled = true; emit("save"); });
+window.addEventListener("keydown", e => {
+  if (e.target.closest("input, select, textarea")) return;
+  if (e.ctrlKey || e.metaKey) {
+    const key = e.key.toLowerCase();
+    if (key === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
+    else if (key === "y" || (key === "z" && e.shiftKey)) { e.preventDefault(); redo(); }
+    return;
+  }
+  if ((e.key === "Delete" || e.key === "Backspace") && selected) remove(selected);
+  if (e.shiftKey && e.key.toLowerCase() === "a") { e.preventDefault(); openMenu(view.clientWidth / 2 - 95, 20); }
+});
+
+window.addEventListener("message", event => {
+  if (event.data.type !== "streamlit:render") return;
+  const args = event.data.args;
+  const firstRegistry = JSON.stringify(registry) !== JSON.stringify(args.registry);
+  registry = args.registry;
+  if (args.result.rev >= result.rev || args.graph_version !== version) result = args.result;
+  $("layout").hidden = !args.has_previous;
+  if (args.graph_version !== version) {
+    // A graph pushed by the server (month change, upload, demo, layout).
+    // Undo must never cross into another month or over another screen's work.
+    if (args.history_key !== historyKey) {
+      historyKey = args.history_key;
+      committed = null; undoStack = []; redoStack = [];
+    }
+    const fromImport = imported && committed !== null;
+    imported = false;
+    version = args.graph_version;
+    graph = args.graph; rev = args.result.rev; result = args.result;
+    selected = null; render();
+    if (fromImport) { tidy(); render(); }
+    record();
+    if (!fitted) { fit(0.85); fitted = true; }
+  } else if (firstRegistry) render();
+  else paint();
+});
+send("streamlit:componentReady", {apiVersion: 1});
+send("streamlit:setFrameHeight", {height: 700});
+place();
+</script>
+</body>
+</html>
